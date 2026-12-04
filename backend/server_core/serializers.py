@@ -8,8 +8,8 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework.settings import api_settings
 
-from .device_state import DEVICE_ID_RE, measured_position, tracking_error
-from .models import DispatchOrder, PluginData, PluginInstance, Rotor, RotorState
+from .device_state import DEVICE_ID_RE
+from .models import DispatchOrder, PluginData, PluginInstance, Rotor
 from .payloads import payload_value
 from .plugin_handlers import PLUGIN_HANDLERS, get_handler
 from .plugin_handlers.fields import apply_defaults, config_errors
@@ -74,6 +74,14 @@ class BoardSerializer(serializers.ModelSerializer):
                 for field, messages in exc.message_dict.items()
             })
         return attrs
+
+    def update(self, instance, validated_data):
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        # Only what was edited: the board's status and state land on the same
+        # row while this request runs, and a full save would write them back stale.
+        instance.save(update_fields=list(validated_data))
+        return instance
 
 
 class BindBoardSerializer(serializers.Serializer):
@@ -322,25 +330,19 @@ class MeasSerializer(serializers.Serializer):
     el_cdeg = serializers.IntegerField()
 
 
-class LiveStateSerializer(serializers.ModelSerializer):
-    meas = serializers.SerializerMethodField(help_text='Measured by the encoders; null without them.')
-    err_cdeg = serializers.SerializerMethodField(help_text='Tracking error the board measured; null without encoders.')
-
-    class Meta:
-        model = RotorState
-        fields = [
-            'received_at', 'mode', 'az_cdeg', 'el_cdeg', 'pan_mode', 'batch_accepted', 'batch_error',
-            'clock_synced', 'rejected_total', 'meas', 'err_cdeg',
-        ]
-        read_only_fields = fields
-
-    @extend_schema_field(MeasSerializer(allow_null=True))
-    def get_meas(self, state):
-        return measured_position(state.payload)
-
-    @extend_schema_field(serializers.IntegerField(allow_null=True))
-    def get_err_cdeg(self, state):
-        return tracking_error(state.payload)
+class LiveStateSerializer(serializers.Serializer):
+    """device_state.live_state of the board's latest state document."""
+    received_at = serializers.DateTimeField()
+    mode = serializers.CharField()
+    az_cdeg = serializers.IntegerField(allow_null=True)
+    el_cdeg = serializers.IntegerField(allow_null=True)
+    pan_mode = serializers.CharField()
+    batch_accepted = serializers.BooleanField(allow_null=True)
+    batch_error = serializers.CharField()
+    clock_synced = serializers.BooleanField()
+    rejected_total = serializers.IntegerField(min_value=0)
+    meas = MeasSerializer(allow_null=True, help_text='Measured by the encoders; null without them.')
+    err_cdeg = serializers.IntegerField(allow_null=True, help_text='Tracking error the board measured; null without encoders.')
 
 
 class RunningPluginSerializer(serializers.ModelSerializer):
@@ -382,7 +384,7 @@ class TrackSerializer(serializers.Serializer):
     points = TrackPointSerializer(many=True)
 
 
-# --- History (GET /api/boards/<id>/states, /api/orders, /api/plugin-data) ---
+# --- History (GET /api/orders, /api/plugin-data) ---
 
 class RangeQuerySerializer(serializers.Serializer):
     """`from`/`to` of a history query, ISO 8601; set in get_fields since `from` is a keyword."""
@@ -398,34 +400,6 @@ class RangeQuerySerializer(serializers.Serializer):
         if 'from' in attrs and 'to' in attrs and attrs['from'] >= attrs['to']:
             raise serializers.ValidationError({'to': 'Must be later than from.'})
         return attrs
-
-
-class SeriesQuerySerializer(RangeQuerySerializer):
-    range_required = True
-    max_points = serializers.IntegerField(min_value=1, max_value=10000, default=2000)
-
-
-class StateRowSerializer(serializers.ModelSerializer):
-    err_cdeg = serializers.SerializerMethodField()
-
-    class Meta:
-        model = RotorState
-        fields = ['received_at', 'mode', 'az_cdeg', 'el_cdeg', 'pan_mode', 'batch_accepted',
-                  'batch_error', 'latency_ms', 'clock_synced', 'err_cdeg']
-
-    def get_err_cdeg(self, state) -> int | None:
-        # Only boards with encoders send it.
-        return tracking_error(state.payload)
-
-
-class SeriesPointSerializer(serializers.Serializer):
-    t = serializers.DateTimeField()
-    az_cdeg = serializers.IntegerField(allow_null=True)
-    el_cdeg = serializers.IntegerField(allow_null=True)
-
-
-class SeriesSerializer(serializers.Serializer):
-    points = SeriesPointSerializer(many=True)
 
 
 class OrdersQuerySerializer(RangeQuerySerializer):
@@ -482,27 +456,9 @@ class PluginDataRowSerializer(serializers.ModelSerializer):
 
 # --- Results (GET /api/results/...) ---
 
-class PointingErrorQuerySerializer(RangeQuerySerializer):
-    range_required = True
-    board = serializers.RegexField(DEVICE_ID_RE, help_text='device_id of the board.')
-
-
 class ReceptionQuerySerializer(RangeQuerySerializer):
     range_required = True
     plugin = serializers.UUIDField(help_text='plugin_uuid of the instance.')
-
-
-class PassErrorSerializer(serializers.Serializer):
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
-    source = serializers.ChoiceField(['meas', 'commanded'])
-    samples = serializers.IntegerField()
-    mean_err_cdeg = serializers.FloatField(allow_null=True)
-    max_err_cdeg = serializers.IntegerField(allow_null=True)
-
-
-class PointingErrorSerializer(serializers.Serializer):
-    passes = PassErrorSerializer(many=True)
 
 
 class ReceptionDaySerializer(serializers.Serializer):

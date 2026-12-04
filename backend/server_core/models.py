@@ -115,6 +115,10 @@ class Rotor(models.Model):
     online = models.BooleanField(default=False)
     status_changed_at = models.DateTimeField(null=True, blank=True)
     last_state_at = models.DateTimeField(null=True, blank=True)
+    # The latest document from device/<device_id>/state, raw so new contract
+    # fields aren't lost. Only the latest: one row a second per board was the
+    # bulk of the database and nothing reads the history.
+    last_state = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     # Operational pointing limits (RF-30.1). The board keeps its own servo limits
@@ -180,39 +184,6 @@ class Rotor(models.Model):
     # The limits are applied by the plugin driving the board, which gets them
     # from GET /api/plugin/rotor (pluto_sdk.pointing.RotorLimits).
 
-class RotorState(models.Model):
-    """A state document from device/<device_id>/state."""
-    rotor = models.ForeignKey(Rotor, on_delete=models.PROTECT, related_name='states')
-    received_at = models.DateTimeField(db_default=Now())
-
-    # Only kept when the board clock was synced.
-    board_time = models.DateTimeField(null=True, blank=True)
-    clock_synced = models.BooleanField(default=False)
-    mode = models.CharField(max_length=16, blank=True)
-
-    # Commanded position, geographic centidegrees.
-    az_cdeg = models.IntegerField(null=True, blank=True)
-    el_cdeg = models.IntegerField(null=True, blank=True)
-    pan_mode = models.CharField(max_length=16, blank=True)
-
-    # Last batch the board received.
-    batch_accepted = models.BooleanField(null=True, blank=True)
-    batch_error = models.CharField(max_length=32, blank=True)
-    latency_ms = models.BigIntegerField(null=True, blank=True)
-    rejected_total = models.PositiveBigIntegerField(default=0)
-
-    # Raw document, so new contract fields aren't lost.
-    payload = models.JSONField(default=dict)
-
-    class Meta:
-        ordering = ['-received_at']
-        indexes = [
-            models.Index(fields=['rotor', '-received_at']),
-        ]
-
-    def __str__(self):
-        return f'{self.rotor_id} {self.mode} #{self.pk}'
-
 class DispatchOrder(models.Model):
     """One row per message a plugin published on device/<device_id>/coordinates/polar.
 
@@ -220,9 +191,8 @@ class DispatchOrder(models.Model):
 
     Consecutive batches overlap on purpose (coordinates-dto.md §10), so a given
     setpoint shows up in up to three rows. That duplication is the point: this is
-    the log of what went on the wire, and the board answers per message —
-    RotorState.batch_accepted, batch_error and latency_ms are keyed by t_sent_ms,
-    which only a per-message row can be joined against.
+    the log of what went on the wire, and the board answers per message (its
+    state's batch is keyed by t_sent_ms).
     """
     class Kind(models.TextChoices):
         BATCH = 'BATCH', 'Batch'

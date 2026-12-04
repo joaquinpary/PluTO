@@ -2,7 +2,7 @@
 
 Plugins dispatch on their own now (plugins/_sdk/pluto_sdk/dispatcher.py) and
 report every message through POST /api/dispatch-orders; this is where those
-reports become rows the pointing error is measured against.
+reports become rows: the log of what went on the wire.
 """
 from .models import DispatchOrder
 

@@ -8,12 +8,11 @@ reads the retained status directly (board_scan.py).
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
 
 from django.db.models.functions import Now
 from django.utils import timezone as django_timezone
 
-from .models import Rotor, RotorState
+from .models import Rotor
 
 logger = logging.getLogger(__name__)
 
@@ -22,8 +21,6 @@ DEVICE_STATE_TOPIC = 'device/+/state'
 
 DEVICE_ID_RE = re.compile(r'^[0-9a-f]{12}$')
 STATUSES = {'online': True, 'offline': False}
-
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def parse_device_topic(topic):
@@ -70,17 +67,8 @@ def _text(value, limit):
     return value[:limit] if isinstance(value, str) else ''
 
 
-def _board_time(ts_ms):
-    if ts_ms is None:
-        return None
-    try:
-        return _EPOCH + timedelta(milliseconds=ts_ms)
-    except OverflowError:
-        return None
-
-
 def store_state(device_id, payload):
-    """Store a state document; False if not a JSON object. Badly typed fields are stored empty."""
+    """Keep a state document as the board's latest; False if not a JSON object."""
     try:
         document = json.loads(payload.decode('utf-8'))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -91,27 +79,30 @@ def store_state(device_id, payload):
         logger.warning('Ignoring non-object state from %s', device_id)
         return False
 
-    batch = document.get('batch') if isinstance(document.get('batch'), dict) else {}
-    clock_synced = document.get('clock_synced') is True
-    rejected_total = _int(document.get('rejected_total'))
-
     rotor, _ = Rotor.objects.get_or_create(device_id=device_id)
-    RotorState.objects.create(
-        rotor=rotor,
-        board_time=_board_time(_int(document.get('ts_ms'))) if clock_synced else None,
-        clock_synced=clock_synced,
-        mode=_text(document.get('mode'), 16),
-        az_cdeg=_int(document.get('az_cdeg')),
-        el_cdeg=_int(document.get('el_cdeg')),
-        pan_mode=_text(document.get('pan_mode'), 16),
-        batch_accepted=_bool(batch.get('accepted')),
-        batch_error=_text(batch.get('error'), 32),
-        latency_ms=_int(batch.get('latency_ms')),
-        rejected_total=rejected_total if rejected_total and rejected_total > 0 else 0,
-        payload=document,
-    )
-    Rotor.objects.filter(pk=rotor.pk).update(last_state_at=Now())
+    # update() rather than save(): a PATCH of the board's settings must not
+    # write back a stale state, nor this a stale setting.
+    Rotor.objects.filter(pk=rotor.pk).update(last_state=document, last_state_at=Now())
     return True
+
+
+def live_state(document, received_at):
+    """The fields of a stored state document the front shows. Badly typed fields come out empty."""
+    batch = document.get('batch') if isinstance(document.get('batch'), dict) else {}
+    rejected_total = _int(document.get('rejected_total'))
+    return {
+        'received_at': received_at,
+        'mode': _text(document.get('mode'), 16),
+        'az_cdeg': _int(document.get('az_cdeg')),
+        'el_cdeg': _int(document.get('el_cdeg')),
+        'pan_mode': _text(document.get('pan_mode'), 16),
+        'batch_accepted': _bool(batch.get('accepted')),
+        'batch_error': _text(batch.get('error'), 32),
+        'clock_synced': document.get('clock_synced') is True,
+        'rejected_total': rejected_total if rejected_total and rejected_total > 0 else 0,
+        'meas': measured_position(document),
+        'err_cdeg': tracking_error(document),
+    }
 
 
 def measured_position(document):

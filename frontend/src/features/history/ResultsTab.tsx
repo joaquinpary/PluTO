@@ -2,97 +2,12 @@ import { BarChart } from '@mantine/charts';
 import { Group, Paper, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useState } from 'react';
 import { api } from '../../shared/api/client';
-import { usePointingError, useReception } from './queries';
+import { useReception } from './queries';
 import { ApiErrorAlert } from '../../shared/components/ApiErrorAlert';
 import { CsvButton } from './CsvButton';
 import { RangeInput } from './RangeInput';
-import { BoardSelect, PluginSelect } from './ResourceSelects';
-import { formatDateTime } from '../../shared/lib/format';
-import {
-  cell, comparisonRanges, defaultRange, degrees, fixed, hasRange, receptionSummary, toDegrees, toRangeQuery,
-  type DateRange,
-} from './history';
-
-const SOURCES: Record<string, string> = { meas: 'Medido (encoders)', commanded: 'Ordenado vs. reportado' };
-
-function PointingErrorSection({ board, onBoardChange }: { board: string; onBoardChange: (board: string) => void }) {
-  const [range, setRange] = useState<DateRange>(() => defaultRange());
-  const query = toRangeQuery(range);
-  const result = usePointingError(board, query);
-  const passes = result.data?.passes ?? [];
-
-  return (
-    <Stack>
-      <Title order={3}>Error de apuntamiento por pasada</Title>
-      <Text size="sm" c="dimmed">
-        Una pasada es la secuencia de órdenes hasta el HOLD que la cierra. Con encoders se usa el error medido; sin
-        encoders, la distancia entre lo ordenado y lo que reportó la placa.
-      </Text>
-      <Group align="end">
-        <BoardSelect value={board} onChange={onBoardChange} />
-        <RangeInput value={range} onChange={setRange} />
-        <CsvButton
-          filename={`error-por-pasada-${board}.csv`}
-          disabled={!board || !hasRange(query)}
-          download={async () => {
-            if (!hasRange(query)) throw new Error('A range needs both ends.');
-            return api.GET('/api/results/pointing-error', {
-              params: { query: { board, ...query, format: 'csv' } },
-              parseAs: 'blob',
-            });
-          }}
-        />
-      </Group>
-      <ApiErrorAlert error={result.error} title="No se pudo calcular el error" />
-      {board && result.data && passes.length === 0 && <Text c="dimmed">No hay pasadas en ese rango.</Text>}
-      {passes.length > 0 && (
-        <>
-          <BarChart
-            h={240}
-            dataKey="pass"
-            data={passes.map((pass, index) => ({
-              pass: `#${index + 1}`,
-              mean: toDegrees(pass.mean_err_cdeg),
-              max: toDegrees(pass.max_err_cdeg),
-            }))}
-            series={[
-              { name: 'mean', label: 'Error medio (°)', color: 'blue.6' },
-              { name: 'max', label: 'Error máximo (°)', color: 'red.6' },
-            ]}
-          />
-          <Table.ScrollContainer minWidth={700}>
-            <Table striped>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>#</Table.Th>
-                  <Table.Th>Inicio</Table.Th>
-                  <Table.Th>Fin</Table.Th>
-                  <Table.Th>Fuente</Table.Th>
-                  <Table.Th>Muestras</Table.Th>
-                  <Table.Th>Error medio (°)</Table.Th>
-                  <Table.Th>Error máximo (°)</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {passes.map((pass, index) => (
-                  <Table.Tr key={pass.start}>
-                    <Table.Td>{index + 1}</Table.Td>
-                    <Table.Td>{formatDateTime(pass.start)}</Table.Td>
-                    <Table.Td>{formatDateTime(pass.end)}</Table.Td>
-                    <Table.Td>{SOURCES[pass.source] ?? pass.source}</Table.Td>
-                    <Table.Td>{cell(pass.samples)}</Table.Td>
-                    <Table.Td>{degrees(pass.mean_err_cdeg)}</Table.Td>
-                    <Table.Td>{degrees(pass.max_err_cdeg)}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
-        </>
-      )}
-    </Stack>
-  );
-}
+import { PluginSelect } from './ResourceSelects';
+import { comparisonRanges, fixed, hasRange, receptionSummary, toRangeQuery, type DateRange } from './history';
 
 interface PeriodProps {
   plugin: string;
@@ -184,11 +99,6 @@ function ReceptionSection() {
   );
 }
 
-export function ResultsTab({ board, onBoardChange }: { board: string; onBoardChange: (board: string) => void }) {
-  return (
-    <Stack gap="xl">
-      <PointingErrorSection board={board} onBoardChange={onBoardChange} />
-      <ReceptionSection />
-    </Stack>
-  );
+export function ResultsTab() {
+  return <ReceptionSection />;
 }

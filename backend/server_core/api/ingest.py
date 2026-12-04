@@ -194,7 +194,7 @@ class DispatchOrdersView(PluginView):
         summary='Record what the plugin sent to its board',
         description=(
             'One order or a list of up to 100. Each becomes a DispatchOrder of the board '
-            'bound to the instance, the record the pointing error is measured against.'
+            'bound to the instance: the log of what went on the wire.'
         ),
         request=DispatchOrderSerializer(many=True),
         responses={

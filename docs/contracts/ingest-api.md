@@ -103,7 +103,7 @@ en [`device-state.md`](device-state.md): `status` es el texto `online` u `offlin
 
 | código | cuándo |
 |---|---|
-| `201` | guardado: `{"device_id": …}` |
+| `201` | guardado: `{"device_id": …}`. Un `state` reemplaza al último de la placa |
 | `400` | no es un `status` o un `state` válido |
 | `401` | como en §3 |
 | `403` | la instancia no tiene placa vinculada |
@@ -308,7 +308,6 @@ sin mensajes nuevos, con un máximo de 2 s.
 
 | endpoint | filtros | por fecha de |
 |---|---|---|
-| `GET /api/boards/<device_id>/states` | `from`, `to` | `received_at` |
 | `GET /api/orders` | `board`, `kind` (`BATCH`, `HOLD`), `reason` (`end`, `limits`, `expired`, `stopped`), `from`, `to` | `created_at` |
 | `GET /api/plugin-data` | `plugin` (uuid), `type` (`message_type`), `from`, `to` | `created_at` |
 
@@ -318,58 +317,34 @@ sin mensajes nuevos, con un máximo de 2 s.
   leer o si `to` no es posterior a `from`; también con un filtro inválido.
 - **Paginación por cursor**, de lo más nuevo a lo más viejo: `{"next", "previous",
   "results"}`, donde `next` y `previous` son URLs completas o `null`. 100 filas por página;
-  `page_size` llega hasta 1000. Las tablas crecen una fila por segundo mientras una placa
+  `page_size` llega hasta 1000. Las órdenes crecen una fila cada 2 s mientras una placa
   sigue una pasada, y el cursor hace que cada página sea una consulta corta sobre el índice
   de la fecha.
 - **CSV.** `?format=csv` devuelve las mismas filas como CSV, pero **todas las del rango**,
   de la más vieja a la más nueva, sin paginar y como descarga (`Content-Disposition:
   attachment`). Un valor anidado (el `payload`) va como JSON dentro de su celda.
   Pide `from` y `to`, con 7 días como máximo (`400` con `detail` si no): el archivo se
-  arma entero antes de mandarlo, y una semana a un estado por segundo tarda unos minutos.
-- **Columnas sacadas del payload.** `err_cdeg` en los estados, y `rssi`, `snr`,
-  `crc_error` y `satellite` en los datos de plugins, con los nombres que manda el fork de
+  arma entero antes de mandarlo.
+- **Columnas sacadas del payload.** `rssi`, `snr`, `crc_error` y `satellite` en los
+  datos de plugins, con los nombres que manda el fork de
   tinyGS. `satellite` es `{"name", "norad"}`, como en `GET /api/boards/live`. Si el payload
   no los trae, o trae otra cosa, quedan en `null`, sin error; el payload completo sigue en
   la fila.
 - `board` y `plugin` en las filas son el `device_id` y el `plugin_uuid`.
 
-#### `GET /api/boards/<device_id>/states/series`
-
-La posición comandada en el tiempo, para un gráfico: `{"points": [{"t", "az_cdeg",
-"el_cdeg"}]}`. `from` y `to` son obligatorios. El rango se parte en `max_points`
-intervalos iguales (por defecto 2000, hasta 10 000) y queda el último estado de cada uno,
-así que nunca vienen más de `max_points` puntos, y un hueco en los datos sigue siendo un
-hueco.
-
 ### 7.5 Resultados
 
 | endpoint | parámetros | respuesta |
 |---|---|---|
-| `GET /api/results/pointing-error` | `board`, `from`, `to` | `{"passes": [{"start", "end", "source", "samples", "mean_err_cdeg", "max_err_cdeg"}]}` |
 | `GET /api/results/reception` | `plugin`, `from`, `to` | `{"days": [{"date", "packets", "crc_errors", "rssi_mean", "snr_mean"}]}` |
 
-Los tres parámetros son obligatorios (`400` por campo si falta alguno); una placa o una
-instancia que no existe es `404`. `?format=csv` devuelve lo mismo como CSV, como descarga:
-una línea por pasada (`pointing-error.csv`) o por día (`reception.csv`).
+Los tres parámetros son obligatorios (`400` por campo si falta alguno); una instancia que
+no existe es `404`. `?format=csv` devuelve lo mismo como CSV, como descarga: una línea por
+día (`reception.csv`).
 
-**Error de apuntamiento por pasada.**
-
-- Una pasada es la secuencia de órdenes `BATCH` de la placa hasta el `HOLD` que la terminó,
-  contando las órdenes enviadas dentro del rango. Una pasada sin su `HOLD` en el rango (en
-  curso, o cortada por `to`) no entra; una que empezó antes de `from` entra desde `from`; y
-  un `HOLD` sin batches antes (una trayectoria que ya había vencido) no es una pasada.
-- `start` es el instante del primer punto de la pasada y `end`, el de su `HOLD`. Los
-  estados de la placa entre los dos son las muestras.
-- Con encoders (`source: "meas"`), el error de cada muestra es el `err_cdeg` que calculó la
-  placa contra su objetivo ([`device-state.md`](device-state.md) §4.2).
-- Sin encoders (`source: "commanded"`), cada estado se cruza con la orden que estaba
-  ejecutando, que es la del `batch.t_sent_ms` de su documento (solo si la placa la aceptó).
-  El objetivo es el punto de esa orden en el instante del estado, interpolado como lo hace
-  la placa ([`coordinates-dto.md`](coordinates-dto.md) §6.7), y el error es el ángulo en el
-  cielo entre ese objetivo y la posición reportada (`az_cdeg`, `el_cdeg`), con la misma
-  fórmula de §4.2.
-- `samples` es cuántas muestras entraron; `mean_err_cdeg` (con un decimal) y
-  `max_err_cdeg` son `null` si no hubo ninguna.
+No hay error de apuntamiento por pasada: el servidor guarda solo el último estado de cada
+placa ([`device-state.md`](device-state.md) §6), así que no tiene las posiciones de una
+pasada para compararlas con las órdenes.
 
 **Recepción por día.** Los datos `rx` de la instancia agrupados por día UTC de llegada al
 servidor: cuántos paquetes, cuántos con `crc_error` y la media de `rssi` y `snr` de los

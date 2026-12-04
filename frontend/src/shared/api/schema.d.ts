@@ -125,46 +125,6 @@ export interface paths {
         patch: operations["boards_partial_update"];
         trace?: never;
     };
-    "/api/boards/{device_id}/states": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * States a board reported
-         * @description Paginated by a cursor, newest first. `?format=csv` returns every row of the range, oldest first.
-         */
-        get: operations["boards_states_list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/boards/{device_id}/states/series": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A board's position over time, for a chart
-         * @description The span from the first state of the range to the last is cut into `max_points` intervals and the last state of each one is kept.
-         */
-        get: operations["boards_states_series_retrieve"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/boards/{device_id}/track": {
         parameters: {
             query?: never;
@@ -282,7 +242,7 @@ export interface paths {
         put?: never;
         /**
          * Record what the plugin sent to its board
-         * @description One order or a list of up to 100. Each becomes a DispatchOrder of the board bound to the instance, the record the pointing error is measured against.
+         * @description One order or a list of up to 100. Each becomes a DispatchOrder of the board bound to the instance: the log of what went on the wire.
          */
         post: operations["dispatch_orders_create"];
         delete?: never;
@@ -583,26 +543,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/results/pointing-error": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Pointing error per pass of a board
-         * @description A pass is the BATCH orders up to the HOLD that ended them; passes still in progress are left out. source is `meas` when the board reported err_cdeg (encoders), and `commanded` when the error is what the board reported against the order it was executing, matched by t_sent_ms. `?format=csv` returns one line per pass.
-         */
-        get: operations["results_pointing_error_retrieve"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/results/reception": {
         parameters: {
             query?: never;
@@ -801,21 +741,22 @@ export interface components {
          * @enum {string}
          */
         KindEnum: "BATCH" | "HOLD";
+        /** @description device_state.live_state of the board's latest state document. */
         LiveState: {
             /** Format: date-time */
-            readonly received_at: string;
-            readonly mode: string;
-            readonly az_cdeg: number | null;
-            readonly el_cdeg: number | null;
-            readonly pan_mode: string;
-            readonly batch_accepted: boolean | null;
-            readonly batch_error: string;
-            readonly clock_synced: boolean;
-            readonly rejected_total: number;
+            received_at: string;
+            mode: string;
+            az_cdeg: number | null;
+            el_cdeg: number | null;
+            pan_mode: string;
+            batch_accepted: boolean | null;
+            batch_error: string;
+            clock_synced: boolean;
+            rejected_total: number;
             /** @description Measured by the encoders; null without them. */
-            readonly meas: components["schemas"]["Meas"] | null;
+            meas: components["schemas"]["Meas"] | null;
             /** @description Tracking error the board measured; null without encoders. */
-            readonly err_cdeg: number | null;
+            err_cdeg: number | null;
         };
         Logs: {
             /** @description The plugin instance or the service the lines come from. */
@@ -870,30 +811,6 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["PluginDataRow"][];
-        };
-        PaginatedStateRowList: {
-            /**
-             * Format: uri
-             * @example http://api.example.org/accounts/?cursor=cD00ODY%3D"
-             */
-            next?: string | null;
-            /**
-             * Format: uri
-             * @example http://api.example.org/accounts/?cursor=cj0xJnA9NDg3
-             */
-            previous?: string | null;
-            results: components["schemas"]["StateRow"][];
-        };
-        PassError: {
-            /** Format: date-time */
-            start: string;
-            /** Format: date-time */
-            end: string;
-            source: components["schemas"]["SourceEnum"];
-            samples: number;
-            /** Format: double */
-            mean_err_cdeg: number | null;
-            max_err_cdeg: number | null;
         };
         PasswordChangeRequest: {
             current_password: string;
@@ -1014,9 +931,6 @@ export interface components {
          * @enum {string}
          */
         PluginTypeEnum: "file_tracker" | "tinygs";
-        PointingError: {
-            passes: components["schemas"]["PassError"][];
-        };
         Reception: {
             days: components["schemas"]["ReceptionDay"][];
         };
@@ -1066,15 +980,6 @@ export interface components {
             name: string | null;
             norad: number | null;
         };
-        Series: {
-            points: components["schemas"]["SeriesPoint"][];
-        };
-        SeriesPoint: {
-            /** Format: date-time */
-            t: string;
-            az_cdeg: number | null;
-            el_cdeg: number | null;
-        };
         Setup: {
             username: string;
         };
@@ -1085,26 +990,6 @@ export interface components {
         SetupStatus: {
             /** @description True until the first user is created. */
             needs_setup: boolean;
-        };
-        /**
-         * @description * `meas` - meas
-         *     * `commanded` - commanded
-         * @enum {string}
-         */
-        SourceEnum: "meas" | "commanded";
-        StateRow: {
-            /** Format: date-time */
-            received_at: string;
-            mode?: string;
-            az_cdeg?: number | null;
-            el_cdeg?: number | null;
-            pan_mode?: string;
-            batch_accepted?: boolean | null;
-            batch_error?: string;
-            /** Format: int64 */
-            latency_ms?: number | null;
-            clock_synced?: boolean;
-            readonly err_cdeg: number | null;
         };
         /**
          * @description * `STOPPED` - Stopped
@@ -1349,79 +1234,6 @@ export interface operations {
                 content?: never;
             };
             /** @description No board with that device_id. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    boards_states_list: {
-        parameters: {
-            query?: {
-                /** @description The pagination cursor value. */
-                cursor?: string;
-                format?: "csv" | "json";
-                /** @description Inclusive, ISO 8601. */
-                from?: string;
-                /** @description Number of results to return per page. */
-                page_size?: number;
-                /** @description Exclusive, ISO 8601. */
-                to?: string;
-            };
-            header?: never;
-            path: {
-                device_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PaginatedStateRowList"];
-                    "text/csv": components["schemas"]["PaginatedStateRowList"];
-                };
-            };
-        };
-    };
-    boards_states_series_retrieve: {
-        parameters: {
-            query: {
-                /** @description Inclusive, ISO 8601. */
-                from: string;
-                max_points?: number;
-                /** @description Exclusive, ISO 8601. */
-                to: string;
-            };
-            header?: never;
-            path: {
-                device_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Series"];
-                };
-            };
-            /** @description Missing or invalid range. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unknown board. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2291,48 +2103,6 @@ export interface operations {
             };
             /** @description Docker failed; detail says how. */
             502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    results_pointing_error_retrieve: {
-        parameters: {
-            query: {
-                /** @description device_id of the board. */
-                board: string;
-                format?: "csv" | "json";
-                /** @description Inclusive, ISO 8601. */
-                from: string;
-                /** @description Exclusive, ISO 8601. */
-                to: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PointingError"];
-                    "text/csv": components["schemas"]["PointingError"];
-                };
-            };
-            /** @description Missing board or range. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unknown board. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -13,7 +13,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from ..api.ingest import MAX_BATCH, MAX_ENVELOPE_BYTES
 from ..tokens import TOKEN_PREFIX, hash_token, issue_token
 from ..board_scan import BrokerUnavailable, record_status, scan_boards
-from ..models import DispatchOrder, PluginData, PluginInstance, Rotor, RotorState
+from ..models import DispatchOrder, PluginData, PluginInstance, Rotor
 from ..plugin_handlers import PLUGIN_HANDLERS
 
 DEVICE_ID = 'a1b2c3d4e5f6'
@@ -251,14 +251,15 @@ class DeviceReportTests(TestCase):
         response = self.post('state', json.dumps(STATE))
 
         self.assertEqual(response.status_code, 201)
-        state = RotorState.objects.get()
-        self.assertEqual((state.rotor, state.mode, state.az_cdeg), (self.rotor, 'tracking', 27000))
+        self.rotor.refresh_from_db()
+        self.assertEqual((self.rotor.last_state['mode'], self.rotor.last_state['az_cdeg']), ('tracking', 27000))
 
     def test_invalid_reports_are_rejected(self):
         with self.assertLogs('server_core.device_state', level='WARNING'):
             self.assertEqual(self.post('status', 'maybe').status_code, 400)
             self.assertEqual(self.post('state', '[1, 2]').status_code, 400)
-        self.assertFalse(RotorState.objects.exists())
+        self.rotor.refresh_from_db()
+        self.assertIsNone(self.rotor.last_state)
 
     def test_an_instance_without_a_board_is_forbidden(self):
         _, token = running_plugin(name='no-board')
