@@ -128,11 +128,11 @@ Hay un código por cada regla de [`coordinates-dto.md`](coordinates-dto.md):
   cambio.
 - Mientras no corre ningún plugin vinculado a la placa, no se registran sus `state` ni
   sus cambios de `status`; al lanzarlo, el `status` retenido trae el actual.
-- Cada `state` es una fila de `RotorState`, con los campos de §3 en columnas y además el
-  documento completo, para no perder campos que se agreguen después. La hora de la placa
-  se guarda solo si su reloj estaba sincronizado.
-- Con las órdenes enviadas y las posiciones reportadas se puede calcular el error de
-  apuntamiento.
+- Se guarda solo el último `state` de cada placa: el documento completo, en
+  `Rotor.last_state`, junto con la hora en que llegó (`last_state_at`). Cada `state`
+  nuevo reemplaza al anterior, así que no queda historial de posiciones. Se guarda el
+  documento entero para no perder campos que se agreguen después, y los campos de §3 se
+  leen de él al mostrarlo.
 - El dashboard puede suscribirse directo a estos tópicos por WebSockets para mostrar la
   posición en vivo, sin consultar la base.
 

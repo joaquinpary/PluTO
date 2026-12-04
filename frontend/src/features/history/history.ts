@@ -57,16 +57,6 @@ export function satelliteText(satellite: { name?: string | null; norad?: number 
   return name ? `${name} (NORAD ${satellite.norad})` : `NORAD ${satellite.norad}`;
 }
 
-export function toDegrees(cdeg: number | null | undefined): number | null {
-  return cdeg === null || cdeg === undefined ? null : cdeg / 100;
-}
-
-/** cdeg to degrees, two decimals. */
-export function degrees(cdeg: number | null | undefined): string {
-  const value = toDegrees(cdeg);
-  return value === null ? '' : value.toFixed(2);
-}
-
 export function fixed(value: number | null | undefined, digits = 1): string {
   return value === null || value === undefined ? '—' : value.toFixed(digits);
 }

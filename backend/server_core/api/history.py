@@ -1,7 +1,6 @@
-"""History endpoints: board states, orders, plugin data and results."""
+"""History endpoints: orders, plugin data and results."""
 from datetime import timedelta
 
-from django.db.models import Count, F, Max, Min
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework.exceptions import NotFound
 from rest_framework.generics import ListAPIView
@@ -9,32 +8,19 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..downsample import downsample
-from ..models import DispatchOrder, PluginData, PluginInstance, Rotor, RotorState
+from ..models import DispatchOrder, PluginData, PluginInstance
 from ..pagination import TimeCursorPagination
 from ..renderers import CSVRenderer
-from ..results import pointing_error, reception_by_day
+from ..results import reception_by_day
 from ..serializers import (
     OrderRowSerializer,
     OrdersQuerySerializer,
     PluginDataQuerySerializer,
     PluginDataRowSerializer,
-    PointingErrorQuerySerializer,
-    PointingErrorSerializer,
     RangeQuerySerializer,
     ReceptionQuerySerializer,
     ReceptionSerializer,
-    SeriesQuerySerializer,
-    SeriesSerializer,
-    StateRowSerializer,
 )
-
-
-def _rotor(device_id):
-    rotor = Rotor.objects.filter(device_id=device_id).first()
-    if rotor is None:
-        raise NotFound('No board with that device_id.')
-    return rotor
 
 
 def _query(serializer_class, request):
@@ -91,50 +77,6 @@ class HistoryListView(ListAPIView):
 
 
 @extend_schema_view(get=extend_schema(
-    summary='States a board reported',
-    description='Paginated by a cursor, newest first. `?format=csv` returns every row of the range, oldest first.',
-    parameters=[RangeQuerySerializer],
-))
-class BoardStatesView(HistoryListView):
-    serializer_class = StateRowSerializer
-    time_field = 'received_at'
-    csv_name = 'states'
-
-    def base_queryset(self):
-        return RotorState.objects.filter(rotor=_rotor(self.kwargs['device_id']))
-
-
-class BoardStatesSeriesView(APIView):
-    @extend_schema(
-        summary="A board's position over time, for a chart",
-        description=(
-            'The span from the first state of the range to the last is cut into `max_points` intervals '
-            'and the last state of each one is kept.'
-        ),
-        parameters=[SeriesQuerySerializer],
-        responses={200: SeriesSerializer, 400: OpenApiResponse(description='Missing or invalid range.'),
-                   404: OpenApiResponse(description='Unknown board.')},
-    )
-    def get(self, request, device_id):
-        rotor = _rotor(device_id)
-        params = _query(SeriesQuerySerializer, request)
-        states = RotorState.objects.filter(rotor=rotor, received_at__gte=params['from'], received_at__lt=params['to'])
-        # Bounds first so the rows can be streamed once.
-        bounds = states.aggregate(start=Min('received_at'), end=Max('received_at'), count=Count('pk'))
-        if not bounds['count']:
-            return Response(SeriesSerializer({'points': []}).data)
-        # values() is much cheaper than model instances.
-        rows = (
-            states.order_by('received_at', 'pk')
-            .values('az_cdeg', 'el_cdeg', t=F('received_at'))
-            .iterator(chunk_size=2000)
-        )
-        points = downsample(rows, 't', params['max_points'],
-                            start=bounds['start'], end=bounds['end'], count=bounds['count'])
-        return Response(SeriesSerializer({'points': points}).data)
-
-
-@extend_schema_view(get=extend_schema(
     summary='Orders the plugins sent to their boards',
     description='Paginated by a cursor, newest first. `?format=csv` returns every row of the range, oldest first.',
     parameters=[OrdersQuerySerializer],
@@ -177,28 +119,6 @@ def _results_response(request, key, rows, serializer_class, csv_name):
     response = Response({'results': data[key]})
     response['Content-Disposition'] = f'attachment; filename="{csv_name}.csv"'
     return response
-
-
-class PointingErrorView(APIView):
-    renderer_classes = [JSONRenderer, CSVRenderer]
-
-    @extend_schema(
-        summary='Pointing error per pass of a board',
-        description=(
-            'A pass is the BATCH orders up to the HOLD that ended them; passes still in progress are left out. '
-            'source is `meas` when the board reported err_cdeg (encoders), and `commanded` when the error is '
-            'what the board reported against the order it was executing, matched by t_sent_ms. '
-            '`?format=csv` returns one line per pass.'
-        ),
-        parameters=[PointingErrorQuerySerializer],
-        responses={200: PointingErrorSerializer, 400: OpenApiResponse(description='Missing board or range.'),
-                   404: OpenApiResponse(description='Unknown board.')},
-    )
-    def get(self, request):
-        params = _query(PointingErrorQuerySerializer, request)
-        rotor = _rotor(params['board'])
-        passes = pointing_error(rotor, params['from'], params['to'])
-        return _results_response(request, 'passes', passes, PointingErrorSerializer, 'pointing-error')
 
 
 class ReceptionView(APIView):

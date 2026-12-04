@@ -4,8 +4,9 @@ from datetime import datetime, timedelta, timezone
 
 from django.test import Client, SimpleTestCase
 
-from ..models import DispatchOrder, PluginData, PluginInstance, Rotor, RotorState
+from ..models import DispatchOrder, PluginData, PluginInstance, Rotor
 from ..plugin_handlers.tinygs import satellite_from_tracking
+from ..serializers import BoardSerializer
 from .test_api import DEVICE_ID, OTHER_DEVICE_ID, FrontTestCase, running_plugin
 
 BOARD_KEYS = {
@@ -25,8 +26,9 @@ def at(seconds):
     return T0 + timedelta(seconds=seconds)
 
 
-def state(rotor, seconds, **fields):
-    return RotorState.objects.create(rotor=rotor, received_at=at(seconds), **fields)
+def state(rotor, seconds, **document):
+    """The board's latest state, as store_state leaves it."""
+    Rotor.objects.filter(pk=rotor.pk).update(last_state=document, last_state_at=at(seconds))
 
 
 def order(rotor, plugin, seconds, kind=DispatchOrder.Kind.BATCH, t0_ms=0, points=(), reason=''):
@@ -90,6 +92,17 @@ class BoardDetailTests(FrontTestCase):
         self.assertEqual(response.status_code, 200)
         self.rotor.refresh_from_db()
         self.assertEqual((self.rotor.device_id, self.rotor.online), (DEVICE_ID, False))
+
+    def test_an_edit_does_not_write_back_what_the_board_reported_meanwhile(self):
+        stale = Rotor.objects.get(pk=self.rotor.pk)
+        Rotor.objects.filter(pk=self.rotor.pk).update(online=True, last_state={'mode': 'tracking'}, last_state_at=at(0))
+
+        serializer = BoardSerializer(stale, data={'name': 'Patio'}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        self.rotor.refresh_from_db()
+        self.assertEqual((self.rotor.name, self.rotor.online, self.rotor.last_state), ('Patio', True, {'mode': 'tracking'}))
 
     def test_needs_a_login(self):
         self.assertEqual(Client().get(self.url).status_code, 401)
@@ -176,14 +189,14 @@ class BoardsLiveTests(FrontTestCase):
         return {board['device_id']: board for board in response.json()}[device_id]
 
     def test_each_board_shows_its_latest_state(self):
-        state(self.rotor, 0, mode='holding', az_cdeg=100, el_cdeg=200)
         state(self.rotor, 10, mode='tracking', az_cdeg=27000, el_cdeg=3000, pan_mode='normal',
-              batch_accepted=False, batch_error='all_expired', clock_synced=True, rejected_total=2)
+              batch={'accepted': False, 'error': 'all_expired'}, clock_synced=True, rejected_total=2)
         state(self.other, 20, mode='idle')
 
         live_state = self.live()['state']
 
         self.assertEqual(set(live_state), LIVE_STATE_KEYS)
+        self.assertEqual(live_state['received_at'], at(10).isoformat().replace('+00:00', 'Z'))
         self.assertEqual(
             (live_state['mode'], live_state['az_cdeg'], live_state['el_cdeg'], live_state['batch_accepted'],
              live_state['batch_error'], live_state['rejected_total']),
@@ -193,7 +206,7 @@ class BoardsLiveTests(FrontTestCase):
         self.assertEqual(self.live(OTHER_DEVICE_ID)['state']['mode'], 'idle')
 
     def test_meas_and_err_come_from_the_document_of_a_board_with_encoders(self):
-        state(self.rotor, 0, mode='tracking', payload={'meas': {'az_cdeg': 12310, 'el_cdeg': 4472}, 'err_cdeg': 37})
+        state(self.rotor, 0, mode='tracking', meas={'az_cdeg': 12310, 'el_cdeg': 4472}, err_cdeg=37)
 
         live_state = self.live()['state']
 
@@ -201,7 +214,7 @@ class BoardsLiveTests(FrontTestCase):
         self.assertEqual(live_state['err_cdeg'], 37)
 
     def test_a_malformed_meas_is_left_out(self):
-        state(self.rotor, 0, payload={'meas': {'az_cdeg': 'north'}, 'err_cdeg': True})
+        state(self.rotor, 0, meas={'az_cdeg': 'north'}, err_cdeg=True)
 
         live_state = self.live()['state']
 

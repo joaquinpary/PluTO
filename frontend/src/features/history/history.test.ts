@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cell, comparisonRanges, cursorFrom, defaultRange, degrees, fixed, formatEpochMs, hasRange, receptionSummary,
-  satelliteText, toDegrees, toRangeQuery,
+  cell, comparisonRanges, cursorFrom, defaultRange, fixed, formatEpochMs, hasRange, receptionSummary, satelliteText,
+  toRangeQuery,
 } from './history';
 
 describe('toRangeQuery', () => {
@@ -49,9 +49,6 @@ describe('cells', () => {
     expect(cell(-97.5)).toBe('-97.5');
     expect(cell(false)).toBe('No');
     expect(cell(true)).toBe('Sí');
-    expect(degrees(null)).toBe('');
-    expect(degrees(12345)).toBe('123.45');
-    expect(toDegrees(undefined)).toBeNull();
     expect(fixed(null)).toBe('—');
     expect(fixed(-95.04)).toBe('-95.0');
     expect(formatEpochMs(null)).toBe('');

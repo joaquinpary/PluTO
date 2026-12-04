@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 
 from django.test import SimpleTestCase, TestCase
 
-from ..device_state import parse_device_topic, store_state, store_status
-from ..models import Rotor, RotorState
+from ..device_state import live_state, parse_device_topic, store_state, store_status
+from ..models import Rotor
 
 DEVICE_ID = 'a1b2c3d4e5f6'
 
@@ -81,44 +81,56 @@ class StoreStatusTests(TestCase):
 
 
 class StoreStateTests(TestCase):
-    def test_stores_the_fields_and_the_whole_document(self):
+    def test_keeps_the_whole_document(self):
         self.assertTrue(store_state(DEVICE_ID, state()))
 
-        row = RotorState.objects.get()
-        self.assertEqual(row.rotor.device_id, DEVICE_ID)
-        self.assertEqual((row.mode, row.az_cdeg, row.el_cdeg, row.pan_mode), ('tracking', 27000, 3000, 'flipped'))
-        self.assertEqual((row.batch_accepted, row.batch_error, row.latency_ms), (True, '', 140))
-        self.assertEqual(row.rejected_total, 2)
-        self.assertEqual(row.board_time, datetime(2026, 9, 18, 20, 29, 58, 140000, tzinfo=timezone.utc))
-        self.assertEqual(row.payload, STATE)
-        self.assertIsNotNone(Rotor.objects.get().last_state_at)
+        rotor = Rotor.objects.get()
+        self.assertEqual(rotor.device_id, DEVICE_ID)
+        self.assertEqual(rotor.last_state, STATE)
+        self.assertIsNotNone(rotor.last_state_at)
 
-    def test_a_rejected_batch(self):
-        store_state(DEVICE_ID, state(batch={'t_sent_ms': None, 'received_ms': 1, 'latency_ms': None,
-                                            'accepted': False, 'error': 'bad_magic'}))
+    def test_only_the_latest_state_is_kept(self):
+        store_state(DEVICE_ID, state())
+        first_at = Rotor.objects.get().last_state_at
 
-        row = RotorState.objects.get()
-        self.assertEqual((row.batch_accepted, row.batch_error, row.latency_ms), (False, 'bad_magic', None))
+        store_state(DEVICE_ID, state(mode='idle', az_cdeg=0))
 
-    def test_board_time_is_dropped_without_a_synced_clock(self):
-        store_state(DEVICE_ID, state(clock_synced=False, ts_ms=12345))
-
-        self.assertIsNone(RotorState.objects.get().board_time)
-
-    def test_an_idle_board_without_position_or_batch(self):
-        store_state(DEVICE_ID, state(mode='idle', az_cdeg=None, el_cdeg=None, pan_mode=None, batch=None))
-
-        row = RotorState.objects.get()
-        self.assertEqual((row.az_cdeg, row.el_cdeg, row.pan_mode, row.batch_accepted), (None, None, '', None))
-
-    def test_unexpected_types_are_stored_empty(self):
-        store_state(DEVICE_ID, state(az_cdeg='27000', clock_synced='yes', rejected_total=True, mode=7))
-
-        row = RotorState.objects.get()
-        self.assertEqual((row.az_cdeg, row.clock_synced, row.rejected_total, row.mode), (None, False, 0, ''))
+        rotor = Rotor.objects.get()
+        self.assertEqual((rotor.last_state['mode'], rotor.last_state['az_cdeg']), ('idle', 0))
+        self.assertGreaterEqual(rotor.last_state_at, first_at)
 
     def test_non_objects_are_rejected(self):
         for payload in (b'{"v": 1', b'[1, 2]', b'\xff'):
             with self.subTest(payload=payload), self.assertLogs('server_core.device_state', level='WARNING'):
                 self.assertFalse(store_state(DEVICE_ID, payload))
         self.assertFalse(Rotor.objects.exists())
+
+
+class LiveStateTests(SimpleTestCase):
+    AT = datetime(2026, 9, 18, 20, 29, 58, tzinfo=timezone.utc)
+
+    def test_the_fields_of_a_state(self):
+        self.assertEqual(live_state(STATE, self.AT), {
+            'received_at': self.AT, 'mode': 'tracking', 'az_cdeg': 27000, 'el_cdeg': 3000,
+            'pan_mode': 'flipped', 'batch_accepted': True, 'batch_error': '', 'clock_synced': True,
+            'rejected_total': 2, 'meas': None, 'err_cdeg': None,
+        })
+
+    def test_a_rejected_batch(self):
+        batch = {'t_sent_ms': None, 'received_ms': 1, 'latency_ms': None, 'accepted': False, 'error': 'bad_magic'}
+        live = live_state(dict(STATE, batch=batch), self.AT)
+        self.assertEqual((live['batch_accepted'], live['batch_error']), (False, 'bad_magic'))
+
+    def test_an_idle_board_without_position_or_batch(self):
+        live = live_state(dict(STATE, mode='idle', az_cdeg=None, el_cdeg=None, pan_mode=None, batch=None), self.AT)
+        self.assertEqual((live['az_cdeg'], live['el_cdeg'], live['pan_mode'], live['batch_accepted']),
+                         (None, None, '', None))
+
+    def test_unexpected_types_come_out_empty(self):
+        live = live_state(dict(STATE, az_cdeg='27000', clock_synced='yes', rejected_total=True, mode=7), self.AT)
+        self.assertEqual((live['az_cdeg'], live['clock_synced'], live['rejected_total'], live['mode']),
+                         (None, False, 0, ''))
+
+    def test_the_encoders_when_the_board_has_them(self):
+        live = live_state(dict(STATE, meas={'az_cdeg': 26990, 'el_cdeg': 3010}, err_cdeg=14), self.AT)
+        self.assertEqual((live['meas'], live['err_cdeg']), ({'az_cdeg': 26990, 'el_cdeg': 3010}, 14))

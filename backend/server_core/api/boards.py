@@ -8,8 +8,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..board_scan import BrokerUnavailable, scan_boards
-from ..device_state import store_status
-from ..models import DispatchOrder, PluginData, PluginInstance, Rotor, RotorState
+from ..device_state import live_state, store_status
+from ..models import DispatchOrder, PluginData, PluginInstance, Rotor
 from ..plugin_handlers.tinygs import satellite_from_tracking
 from ..serializers import BoardLiveSerializer, BoardSerializer, TrackSerializer
 from .exceptions import ServiceUnavailable
@@ -69,21 +69,20 @@ class BoardsLiveView(APIView):
         responses=BoardLiveSerializer(many=True),
     )
     def get(self, request):
-        # LIMIT 1 subqueries use the index, so cost doesn't grow with history.
-        last_state = RotorState.objects.filter(rotor=OuterRef('pk')).order_by('-received_at').values('pk')[:1]
+        # LIMIT 1 subquery uses the index, so cost doesn't grow with history.
         last_hold = (
             DispatchOrder.objects.filter(rotor=OuterRef('pk'), kind=DispatchOrder.Kind.HOLD)
             .order_by('-created_at').values('reason')[:1]
         )
         running = PluginInstance.objects.filter(status=PluginInstance.Status.RUNNING)
         rotors = list(
-            Rotor.objects.annotate(last_state_id=Subquery(last_state), last_hold_reason=Subquery(last_hold))
+            Rotor.objects.annotate(last_hold_reason=Subquery(last_hold))
             .prefetch_related(Prefetch('plugin_instances', queryset=running, to_attr='running_plugins'))
         )
-        states = RotorState.objects.in_bulk([rotor.last_state_id for rotor in rotors if rotor.last_state_id])
-
         for rotor in rotors:
-            rotor.live_state = states.get(rotor.last_state_id)
+            rotor.live_state = (
+                live_state(rotor.last_state, rotor.last_state_at) if rotor.last_state is not None else None
+            )
             # RF-31.1: at most one running instance per board.
             rotor.running_plugin = rotor.running_plugins[0] if rotor.running_plugins else None
             rotor.satellite = _satellite(rotor.running_plugin)
