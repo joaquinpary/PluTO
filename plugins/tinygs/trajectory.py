@@ -1,16 +1,16 @@
 """Propagating the orbit of the satellite the station is listening to.
 
-Pure with respect to the bus and the network: it takes elements, a station and
+Pure with respect to the bus and the network: it takes a satellite, a station and
 an instant and gives back the pass, which is what lets the tests pin a TLE and a
 moment and get the same trajectory every time.
 """
 from datetime import timedelta
 
-from skyfield.api import EarthSatellite, load, wgs84
+from skyfield.api import load, wgs84
 
 # Built once. It carries skyfield's bundled leap-second table and never touches
 # the network.
-_ts = load.timescale()
+timescale = load.timescale()
 
 RISE, CULMINATION, SET = 0, 1, 2
 
@@ -33,8 +33,8 @@ def pass_window(satellite, topos, now, min_elevation_deg, lookahead_minutes):
     pass in progress. That one is taken from now until its set.
     """
     lookahead = timedelta(minutes=lookahead_minutes)
-    t0 = _ts.from_datetime(now)
-    t1 = _ts.from_datetime(now + lookahead + _LONGEST_PASS)
+    t0 = timescale.from_datetime(now)
+    t1 = timescale.from_datetime(now + lookahead + _LONGEST_PASS)
     times, events = satellite.find_events(topos, t0, t1, altitude_degrees=min_elevation_deg)
 
     start = now if _elevation_deg(satellite, topos, t0) >= min_elevation_deg else None
@@ -51,13 +51,12 @@ def pass_window(satellite, topos, now, min_elevation_deg, lookahead_minutes):
     return None
 
 
-def next_pass(tle, station, now, min_elevation_deg=10.0, lookahead_minutes=20, sample_seconds=1):
+def next_pass(satellite, station, now, min_elevation_deg=10.0, lookahead_minutes=20, sample_seconds=1):
     """The next pass above the threshold, one point every sample_seconds.
 
     Returns [(datetime, az_deg, el_deg, range_km)] covering only the stretch
     above the threshold, or None when no pass starts within the lookahead.
     """
-    satellite = EarthSatellite(tle.line1, tle.line2, tle.name, _ts)
     topos = wgs84.latlon(station['lat'], station['lon'], elevation_m=station['alt'])
 
     window = pass_window(satellite, topos, now, min_elevation_deg, lookahead_minutes)
@@ -70,7 +69,7 @@ def next_pass(tle, station, now, min_elevation_deg=10.0, lookahead_minutes=20, s
 
     # One call over an array of instants: skyfield vectorizes, and a ten minute
     # pass is six hundred points.
-    alt, az, distance = (satellite - topos).at(_ts.from_datetimes(moments)).altaz()
+    alt, az, distance = (satellite - topos).at(timescale.from_datetimes(moments)).altaz()
 
     # The rise and the set are where the elevation crosses the threshold, so
     # the samples on those instants can come out a hair below it — 9.9999999

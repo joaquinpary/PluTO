@@ -41,7 +41,7 @@ describe('PluginNewPage', () => {
     expect(sent).toEqual({
       name: PLUGIN.name,
       plugin_type: 'tinygs',
-      config: { tinygs_device: 'My_TinyGS', min_elevation_deg: 10, lookahead_minutes: 20, sample_seconds: 1, tle_ttl_hours: 12 },
+      config: { tinygs_device: 'My_TinyGS', min_elevation_deg: 10, lookahead_minutes: 20, sample_seconds: 1 },
     });
   });
 

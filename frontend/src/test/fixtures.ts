@@ -72,7 +72,6 @@ export const TINYGS_TYPE: PluginType = {
     configField({ name: 'min_elevation_deg', label: 'Elevación mínima (°)', type: 'number', default: 10, min: -90, max: 90 }),
     configField({ name: 'lookahead_minutes', label: 'Anticipación (min)', type: 'number', default: 20, min: 1 }),
     configField({ name: 'sample_seconds', label: 'Paso entre puntos (s)', type: 'number', default: 1, min: 0.1 }),
-    configField({ name: 'tle_ttl_hours', label: 'Vigencia del TLE (h)', type: 'number', default: 12, min: 1 }),
   ],
 };
 
