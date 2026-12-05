@@ -32,10 +32,6 @@ class TinyGSHandler(BasePluginHandler):
             "sample_seconds", "Paso entre puntos (s)", "number", min=0.1, default=1,
             help="Cada cuánto tiempo se calcula un punto de la pasada.",
         ),
-        config_field(
-            "tle_ttl_hours", "Vigencia del TLE (h)", "number", min=1, default=12,
-            help="Cada cuánto se vuelven a pedir los elementos orbitales a CelesTrak.",
-        ),
     )
 
 

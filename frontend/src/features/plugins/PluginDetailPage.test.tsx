@@ -44,7 +44,7 @@ describe('PluginDetailPage', () => {
     expect(await screen.findByText('Relanzá para aplicar los cambios')).toBeInTheDocument();
     expect(sent).toEqual({
       name: TINYGS.name,
-      config: { tinygs_device: 'My_TinyGS', min_elevation_deg: 15, lookahead_minutes: 20, sample_seconds: 1, tle_ttl_hours: 12 },
+      config: { tinygs_device: 'My_TinyGS', min_elevation_deg: 15, lookahead_minutes: 20, sample_seconds: 1 },
     });
   });
 

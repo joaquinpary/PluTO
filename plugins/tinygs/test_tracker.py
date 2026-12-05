@@ -3,8 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
-from tle import NoElements, Tle
-from tracker import Tracker, assigned_norad
+from tracker import Assignment, Tracker, assigned_norad, assignment
 
 NOW = datetime(2026, 9, 22, 15, 0, 0, tzinfo=timezone.utc)
 STATION = {'lat': -31.4201, 'lon': -64.1888, 'alt': 470.0}
@@ -13,9 +12,14 @@ NOAA_19 = 33591
 ISS = 25544
 
 
+# The NOAA 19 elements of test_trajectory.py, packed the way TinyGS sends them.
+NOAA_19_TLE = 'GgEJA4q2lQAAAAAPGPszWGoAADmeEVIjJacBVEAXuAFiyA=='
+
+
 def tracking(norad=NOAA_19, satellite='NOAA 19', **extra):
     """What the station publishes on pluto/<device>/tracking (MQTT_Pluto.cpp)."""
-    return dict({'station': 'My TinyGS', 'satellite': satellite, 'NORAD': norad, 'mode': 'LoRa'}, **extra)
+    return dict({'station': 'My TinyGS', 'satellite': satellite, 'NORAD': norad, 'mode': 'LoRa',
+                 'has_tle': True, 'tle': NOAA_19_TLE}, **extra)
 
 
 def a_pass(start=NOW + timedelta(minutes=10), seconds=3):
@@ -45,6 +49,20 @@ class AssignedNoradTests(unittest.TestCase):
                 self.assertIsNone(assigned_norad(document))
 
 
+class AssignmentTests(unittest.TestCase):
+    def test_carries_the_satellite_and_its_elements(self):
+        self.assertEqual(assignment(tracking()), Assignment(NOAA_19, 'NOAA 19', NOAA_19_TLE))
+
+    def test_a_station_without_the_forwarding_fork_sends_no_elements(self):
+        document = tracking(has_tle=False)
+        del document['tle']
+
+        self.assertIsNone(assignment(document).tle)
+
+    def test_the_boot_placeholder_is_no_assignment(self):
+        self.assertIsNone(assignment(tracking(norad=46494, satellite='Waiting')))
+
+
 class FakeClock:
     def __init__(self, now=NOW):
         self.now = now
@@ -56,12 +74,10 @@ class FakeClock:
 class TrackerTests(unittest.TestCase):
     def setUp(self):
         self.clock = FakeClock()
-        self.cache = MagicMock()
-        self.cache.get.side_effect = lambda norad: Tle(f'SAT {norad}', '1 x', '2 x')
         self.compute = MagicMock(return_value=a_pass())
         self.submit = MagicMock()
         self.tracker = Tracker(
-            station=STATION, cache=self.cache, submit=self.submit,
+            station=STATION, submit=self.submit,
             min_elevation_deg=15.0, lookahead_minutes=25, sample_seconds=2,
             clock=self.clock, compute=self.compute,
         )
@@ -69,8 +85,8 @@ class TrackerTests(unittest.TestCase):
     def deliver(self, document):
         """What the worker thread does, run inline: queue and then process."""
         self.tracker.on_tracking(document)
-        norad = self.tracker.take_pending()
-        return norad is not None and self.tracker.process(norad)
+        request = self.tracker.take_pending()
+        return request is not None and self.tracker.process(request)
 
     def test_a_new_satellite_publishes_its_pass(self):
         self.assertTrue(self.deliver(tracking()))
@@ -80,19 +96,53 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual((document['type'], document['coord_format']), ('ENU', 'POLAR'))
         self.assertEqual(len(document['coordinates']), 3)
 
-    def test_the_settings_reach_the_propagator(self):
+    def test_the_station_elements_and_the_settings_reach_the_propagator(self):
         self.deliver(tracking())
 
-        self.assertEqual(self.compute.call_args.args, (self.cache.get(NOAA_19), STATION, NOW))
+        satellite, station, now = self.compute.call_args.args
+        self.assertEqual((satellite.model.satnum, satellite.name), (NOAA_19, 'NOAA 19'))
+        self.assertAlmostEqual(satellite.model.no_kozai * 1440 / (2 * 3.141592653589793), 14.1348652, places=6)
+        self.assertEqual((station, now), (STATION, NOW))
         self.assertEqual(self.compute.call_args.kwargs, {
             'min_elevation_deg': 15.0, 'lookahead_minutes': 25, 'sample_seconds': 2,
         })
+
+    def test_logs_how_old_the_elements_are(self):
+        # NOW is 2026-09-22 15:00 and the NOAA 19 epoch day 265.594, 14:15 the same day.
+        with self.assertLogs('tracker', level='INFO') as logs:
+            self.deliver(tracking())
+
+        self.assertTrue(any('epoch 0.7 h old' in line for line in logs.output), logs.output)
+
+    def test_without_elements_there_is_nothing_to_track(self):
+        document = tracking(has_tle=False)
+        del document['tle']
+
+        with self.assertLogs('tracker', level='INFO') as logs:
+            self.assertFalse(self.deliver(document))
+
+        self.assertTrue(any('sent no TLE' in line for line in logs.output))
+        self.compute.assert_not_called()
+        self.submit.assert_not_called()
+
+    def test_garbled_elements_are_skipped_with_a_warning(self):
+        with self.assertLogs('tracker', level='WARNING'):
+            self.assertFalse(self.deliver(tracking(tle='bm90IGEgVExF')))
+
+        self.compute.assert_not_called()
 
     def test_the_heartbeat_does_not_republish_a_pass_that_is_still_ahead(self):
         self.deliver(tracking())
         self.clock.now = NOW + timedelta(minutes=5)
 
         self.assertFalse(self.deliver(tracking()))
+        self.submit.assert_called_once()
+
+    def test_fresh_elements_for_the_same_satellite_wait_for_its_next_pass(self):
+        self.deliver(tracking())
+        self.clock.now = NOW + timedelta(minutes=5)
+
+        self.assertFalse(self.deliver(tracking(tle='FAEsBPP4WwAABf4H4WUItdsAAAaHCepQCyWRXFkGTQBimg==')))
         self.submit.assert_called_once()
 
     def test_a_different_satellite_publishes_again(self):
@@ -113,7 +163,7 @@ class TrackerTests(unittest.TestCase):
         with self.assertLogs('tracker', level='INFO'):
             self.assertFalse(self.deliver(tracking(norad=46494, satellite='Waiting')))
 
-        self.cache.get.assert_not_called()
+        self.compute.assert_not_called()
         self.submit.assert_not_called()
 
     def test_no_pass_in_the_window_is_retried_on_the_next_message(self):
@@ -132,26 +182,26 @@ class TrackerTests(unittest.TestCase):
         self.tracker.on_tracking(tracking())
         self.tracker.on_tracking(tracking(norad=ISS, satellite='ISS'))
 
-        self.assertEqual(self.tracker.take_pending(), ISS)
+        self.assertEqual(self.tracker.take_pending().norad, ISS)
         self.assertIsNone(self.tracker.take_pending())
 
     def test_a_duplicate_queued_before_the_first_pass_was_recorded_is_dropped(self):
         # The retained message and the one sent on reconnect can both be queued
         # before the worker gets to the first; the second must not republish.
-        self.assertTrue(self.tracker.process(NOAA_19))
+        request = assignment(tracking())
+        self.assertTrue(self.tracker.process(request))
 
-        self.assertFalse(self.tracker.process(NOAA_19))
+        self.assertFalse(self.tracker.process(request))
         self.submit.assert_called_once()
 
 
 class WorkerThreadTests(unittest.TestCase):
     def test_a_failure_does_not_stop_the_worker(self):
         published = threading.Event()
-        cache = MagicMock()
-        cache.get.side_effect = [OSError('celestrak unreachable'), Tle('ISS', '1 x', '2 x')]
+        compute = MagicMock(side_effect=[RuntimeError('propagation failed'), a_pass()])
         tracker = Tracker(
-            station=STATION, cache=cache, submit=lambda raw: published.set(),
-            clock=FakeClock(), compute=MagicMock(return_value=a_pass()),
+            station=STATION, submit=lambda raw: published.set(),
+            clock=FakeClock(), compute=compute,
         )
         tracker.start()
 
@@ -159,34 +209,13 @@ class WorkerThreadTests(unittest.TestCase):
             tracker.on_tracking(tracking())
             # Give the first, failing round time to run before the next message.
             for _ in range(100):
-                if cache.get.call_count:
+                if compute.call_count:
                     break
                 threading.Event().wait(0.01)
 
         tracker.on_tracking(tracking(norad=ISS, satellite='ISS'))
 
         self.assertTrue(published.wait(timeout=5), 'the worker died after the first failure')
-
-    def test_a_missing_satellite_is_not_logged_as_an_error(self):
-        published = threading.Event()
-        cache = MagicMock()
-        cache.get.side_effect = [NoElements('no elements'), Tle('ISS', '1 x', '2 x')]
-        tracker = Tracker(
-            station=STATION, cache=cache, submit=lambda raw: published.set(),
-            clock=FakeClock(), compute=MagicMock(return_value=a_pass()),
-        )
-        tracker.start()
-
-        with self.assertNoLogs('tracker', level='ERROR'):
-            tracker.on_tracking(tracking(norad=99433, satellite='Unlisted'))
-            for _ in range(100):
-                if cache.get.call_count:
-                    break
-                threading.Event().wait(0.01)
-
-        tracker.on_tracking(tracking(norad=ISS, satellite='ISS'))
-
-        self.assertTrue(published.wait(timeout=5), 'the worker died after a missing satellite')
 
 
 if __name__ == '__main__':

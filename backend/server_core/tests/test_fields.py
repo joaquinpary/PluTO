@@ -159,12 +159,12 @@ class HandlerFieldsTests(SimpleTestCase):
 
         self.assertEqual(list(fields), [
             'tinygs_device', 'tinygs_topic_prefix', 'min_elevation_deg',
-            'lookahead_minutes', 'sample_seconds', 'tle_ttl_hours',
+            'lookahead_minutes', 'sample_seconds',
         ])
         self.assertTrue(fields['tinygs_device']['required'])
         self.assertEqual(
-            {name: fields[name]['default'] for name in ('min_elevation_deg', 'lookahead_minutes', 'sample_seconds', 'tle_ttl_hours')},
-            {'min_elevation_deg': 10, 'lookahead_minutes': 20, 'sample_seconds': 1, 'tle_ttl_hours': 12},
+            {name: fields[name]['default'] for name in ('min_elevation_deg', 'lookahead_minutes', 'sample_seconds')},
+            {'min_elevation_deg': 10, 'lookahead_minutes': 20, 'sample_seconds': 1},
         )
 
     def test_file_tracker_declares_two_required_choices(self):
@@ -181,8 +181,13 @@ class TinyGSConfigTests(SimpleTestCase):
     def test_a_plain_device_and_sensible_pass_settings_are_valid(self):
         self.assertEqual(self.errors(), {})
         self.assertEqual(self.errors(
-            tinygs_topic_prefix='pluto', min_elevation_deg=15, lookahead_minutes=20, sample_seconds=1, tle_ttl_hours=12.5,
+            tinygs_topic_prefix='pluto', min_elevation_deg=15, lookahead_minutes=20, sample_seconds=1,
         ), {})
+
+    def test_a_setting_from_an_older_version_is_still_accepted(self):
+        # tle_ttl_hours went away with CelesTrak; instances saved with it must
+        # still validate and launch.
+        self.assertEqual(self.errors(tle_ttl_hours=12), {})
 
     def test_the_device_is_required_and_a_topic_safe_slug(self):
         for device in (None, '', '   ', '+', '#', 'heltec/lp-01', 'Estacion Cordoba', 'estación', 'a.b'):
@@ -201,7 +206,6 @@ class TinyGSConfigTests(SimpleTestCase):
             ('lookahead_minutes', 0),
             ('sample_seconds', -1),
             ('sample_seconds', 0),
-            ('tle_ttl_hours', 0),
             ('sample_seconds', '1'),
             ('lookahead_minutes', True),
         ):
