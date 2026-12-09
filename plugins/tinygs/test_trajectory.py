@@ -2,15 +2,16 @@ import json
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from tle import Tle
-from trajectory import build_raw_payload, next_pass
+from skyfield.api import EarthSatellite
+
+from trajectory import build_raw_payload, next_pass, timescale
 
 # A real NOAA 19 element set, fetched from CelesTrak on 2026-09-22, and a fixed
 # station and instant: with skyfield pinned, every run propagates the same pass.
-NOAA_19 = Tle(
-    'NOAA 19',
+NOAA_19 = EarthSatellite(
     '1 33591U 09005A   26265.59422357 -.00000002  00000+0  22595-4 0  9992',
     '2 33591  98.9435 336.4970 0014750 113.5139 246.7585 14.13486520908247',
+    'NOAA 19', timescale,
 )
 CORDOBA = {'lat': -31.4201, 'lon': -64.1888, 'alt': 470.0}
 

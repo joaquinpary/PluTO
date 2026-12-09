@@ -6,7 +6,6 @@ import sys
 
 from mqtt_handler import TinyGSMQTTClient
 from pluto_sdk import ConfigurationError, antenna_from_environment, from_environment
-from tle import TleCache
 from tracker import Tracker
 
 logging.basicConfig(
@@ -79,7 +78,6 @@ def main():
         min_elevation_deg = env_number("MIN_ELEVATION_DEG", 10.0)
         lookahead_minutes = env_number("LOOKAHEAD_MINUTES", 20.0)
         sample_seconds = env_number("SAMPLE_SECONDS", 1.0)
-        tle_ttl_hours = env_number("TLE_TTL_HOURS", 12.0)
     except ValueError as exc:
         logger.error("%s", exc)
         return 1
@@ -116,7 +114,6 @@ def main():
         else:
             tracker = Tracker(
                 station=station,
-                cache=TleCache(ttl_seconds=tle_ttl_hours * 3600),
                 submit=antenna.submit,
                 min_elevation_deg=min_elevation_deg,
                 lookahead_minutes=lookahead_minutes,
